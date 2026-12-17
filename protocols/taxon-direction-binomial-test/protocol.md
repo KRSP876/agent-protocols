@@ -58,7 +58,6 @@ not "is this taxon reported more often than expected by chance?".
     is used, warn that the results are not independence-adjusted and label them as such.
   - `min_reports` — the minimum number of independent reports (`n`, below) a taxon must have before
     a p-value is computed. Default `10`; must be an integer ≥ 6.
-  - `p0` — the null probability that a report is `increased`. It must be `0.5`.
   - `adjustment` — the multiple-testing adjustment across tested taxa: `BH` (Benjamini–Hochberg
     false discovery rate) or `none`. Default `BH`. `none` must only be used when a single taxon was
     named as the hypothesis before the data were assembled, and that taxon must be recorded.
@@ -68,7 +67,7 @@ not "is this taxon reported more often than expected by chance?".
   - Any implementation of the exact binomial test, for example `binom.test()` in base R or
     `scipy.stats.binomtest()` in Python ≥ 1.7.
   - `bugSigSimple` (https://github.com/waldronlab/bugSigSimple) — optional; `createTaxonTable()`
-    produces signature-level counts and an unadjusted binomial p-value (see Notes).
+    counts signatures per taxon (see Notes).
 - **Databases & Reference Data:**
   - BugSigDB (https://bugsigdb.org), when the signatures come from it; record the export date or
     release used.
@@ -79,39 +78,25 @@ not "is this taxon reported more often than expected by chance?".
 
 Record `unit`, `min_reports`, `adjustment` and `alpha` before counting anything.
 
-The binomial test assumes that each report is an independent trial. Signatures from one study are
-not independent: they share participants, sequencing, preprocessing and authors, and a study that
-reports the same comparison at several thresholds or in several subgroups would otherwise vote
-several times. The default, `study`, gives each publication at most one vote per taxon.
+Report this power statement in the output, before any results:
 
-State the power limitation in the output before any results, because it decides whether the test is
-worth running. For a two-sided exact binomial test with `p0 = 0.5` and `n` reports, the smallest
-attainable p-value is `2 × 0.5^n`, reached only when every report agrees:
-
-- with `n = 5`, the smallest p-value is `2 × 0.5^5 = 0.0625`, so significance at 0.05 is impossible
-  however consistent the direction;
-- with `n = 6`, it is `2 × 0.5^6 = 0.03125`, the first `n` at which a p-value below 0.05 can occur,
-  and only with perfect agreement; a single discordant report (5 of 6) gives p = 0.219;
-- with `n = 10`, 9 of 10 in one direction gives `p = 2 × (1 + 10) / 2^10 = 0.0215`, so the test
-  tolerates one discordant report and still detects the effect.
-
-Six independent reports is therefore the point at which the test becomes capable of a significant
-result; ten is the working minimum at which a significant result reflects the direction of the
-evidence rather than the absence of any exception. This is why `min_reports` defaults to 10 and may
-not be set below 6.
+- With 5 or fewer reports, no p-value can fall below 0.05 (smallest attainable: `2 × 0.5^5 = 0.0625`).
+- With 6, it first can, and only if all agree (`2 × 0.5^6 = 0.031`).
+- With 10, one discordant report still gives p = 0.021; 10 is the working minimum.
 
 ### Step 2: Prepare one taxon list per signature
 
 For every signature, take its list of taxa and remove duplicate entries of the same taxon within that
-signature. Identify a taxon by its NCBI Taxonomy ID; two entries with different names but the same
-ID (for example a synonym and its current name) are the same taxon. A taxon with no NCBI ID is
+signature. Identify a taxon by its NCBI Taxonomy ID; where the ID is stored as a lineage (as in
+BugSigDB's `NCBI Taxonomy IDs` field), use the last ID in the lineage. Two entries with different
+names but the same ID (for example a synonym and its current name) are the same taxon. A taxon with no NCBI ID is
 identified by its curated name, exactly as written, and is never merged with a taxon that has an ID.
 
 Count each taxon at the taxonomic level at which it was reported. Do not propagate reports up or
 down the taxonomy: a report of a species is not a report of its genus, and a report of a genus is
 not a report of any species in it. A species and its genus therefore appear as separate rows, and
 each row's counts include only reports made at that exact taxon. Record the taxonomic rank of each
-taxon so readers can see that rows at different ranks are not independent of one another.
+taxon.
 
 ### Step 3: Collapse reports to the chosen unit
 
@@ -123,9 +108,7 @@ signatures in that unit that contain the taxon.
 - If the unit contains the taxon in both directions, the unit is **conflicting** for that taxon. It
   contributes to neither count and is tallied separately as `n_conflicting`.
 
-Discarding conflicting units, rather than letting them vote twice or picking one direction, keeps
-each unit to at most one vote and keeps the test's trials independent. When `unit = signature`, no
-unit can be conflicting.
+When `unit = signature`, no unit can be conflicting.
 
 ### Step 4: Tabulate counts
 
@@ -143,20 +126,12 @@ taxa absent from the input.
 
 ### Step 5: Test taxa that meet the minimum
 
-For each taxon with `n ≥ min_reports`, compute the two-sided exact binomial p-value for
-`x = n_increased` successes in `n` trials with success probability `p0 = 0.5`. Because the null
-distribution is symmetric when `p0 = 0.5`, the two-sided p-value is
-
-`p = min(1, 2 × min(P(X ≤ x), P(X ≥ x)))`, where `X ~ Binomial(n, 0.5)`.
-
-In R this is `binom.test(x = n_increased, n = n, p = 0.5, alternative = "two.sided")$p.value`; in
-Python it is `scipy.stats.binomtest(k=n_increased, n=n, p=0.5, alternative="two-sided").pvalue`.
-For `p0 = 0.5` these agree with the formula above. A tie (`n_increased = n_decreased`) gives p = 1.
+For each taxon with `n ≥ min_reports`, apply a two-sided exact binomial test of `n_increased`
+successes in `n` trials with success probability 0.5, for example
+`binom.test(n_increased, n, p = 0.5)$p.value` in R. A tie (`n_increased = n_decreased`) gives p = 1.
 
 For each taxon with `n < min_reports`, do not compute a p-value. Report its counts with the p-value
-field set to "not tested (n below min_reports)". An under-powered test returns a non-significant
-p-value that readers take as evidence of no direction; reporting the counts alone avoids that
-misreading.
+field set to "not tested (n below min_reports)".
 
 ### Step 6: Adjust for multiple testing across taxa
 
@@ -167,10 +142,6 @@ size. A taxon is reported as directionally consistent when its adjusted p-value 
 its direction is `increased` if `n_increased > n_decreased`, otherwise `decreased`.
 
 With `adjustment = none`, report unadjusted p-values for the single prespecified taxon only.
-
-BH is the default because the analysis screens every taxon in the input for consistency, so many
-taxa are tested and some will reach unadjusted p < 0.05 by chance. Positive dependence between
-taxa (shared studies, nested ranks) is the setting in which BH remains valid.
 
 ### Step 7: Report
 
@@ -186,6 +157,15 @@ and body sites pooled; and the BugSigDB export date or release.
 
 ## Notes
 
+**Why the study is the default unit.** The binomial test treats each report as an independent trial.
+Signatures from one study share participants, sequencing and authors, so counting them separately
+would let one study vote several times. For the same reason, a unit reporting a taxon in both
+directions is set aside rather than voting twice.
+
+**Why under-powered taxa get no p-value.** Below the minimum, the test can only return a
+non-significant p-value, which readers take as evidence of no direction. Counts alone avoid that
+misreading.
+
 **What a significant result means.** A small p-value says the published reports for a taxon point
 in one direction more consistently than a fair coin would. It does not say the taxon is more often
 reported than other taxa, that its effect is large, or that the underlying studies are free of
@@ -193,14 +173,12 @@ shared bias; publication bias and shared methods can produce consistent directio
 is reported more often than expected is a different question, answered by the Monte Carlo
 recurrence null, which is a separate protocol.
 
-**Choice of unit.** BugSigDB vignettes have used the signature as the counting unit (for example
-`bugSigSimple::createTaxonTable()`), which lets one study contribute several votes for the same
-taxon. This protocol defaults to the study because the binomial test's validity rests on
-independent trials. Results counted at the signature level are reproducible with
-`unit = signature`, with the warning described in Materials.
+**Relation to `bugSigSimple::createTaxonTable()`.** That function counts signatures, tests only the
+top `n` most frequent taxa, and reports unadjusted p-values with no minimum number of reports.
+`unit = signature` reproduces its counts, not its p-values.
 
-**Citations.** The method is the sign test, a binomial test of `p0 = 0.5` on the directions of
-paired observations, first published by Arbuthnott (1710), who tested whether male christenings
+**Citations.** The method is the sign test, a binomial test with success probability 0.5 on the
+directions of paired observations, first published by Arbuthnott (1710), who tested whether male christenings
 exceeded female christenings in 82 consecutive years of London records more often than chance
 would allow. That paper is `method_origin_citation`. No publication describes the procedure as
 written here — the choice of independence unit, the handling of conflicting units, the
